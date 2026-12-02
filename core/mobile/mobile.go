@@ -316,8 +316,9 @@ func TunMTU() int32 {
 // it opens the core's TUN listener, which the proxy's rules for the VPN apply
 // to, and writes the configuration of hev-socks5-tunnel, the C library that
 // turns the VPN's packets into SOCKS5 connections. It returns the file's path;
-// the app runs the library with it (Tun2Socks.kt). The app must exclude itself
-// from the VPN, so the core's own connections do not loop back into it.
+// the app runs the library with it (Tun2Socks.kt). The host app may remain inside
+// the VPN when the core registers SetSocketProtector: core-owned outbound sockets
+// are protected from the TUN, while ordinary app sockets continue through it.
 func TunConfig(mtu int32) (string, error) {
 	if m := TunMTU(); m > 0 {
 		mtu = m
