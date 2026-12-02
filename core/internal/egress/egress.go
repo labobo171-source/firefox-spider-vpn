@@ -174,7 +174,12 @@ func Dialer(timeout time.Duration) *net.Dialer {
 // ClientDialer is Dialer for a client's connection (a direct route), which
 // is not noted as this program's own.
 func ClientDialer(timeout time.Duration) *net.Dialer {
-	d := &net.Dialer{Timeout: timeout, Control: Control}
+	d := &net.Dialer{Timeout: timeout, Control: func(network, address string, c syscall.RawConn) error {
+		if err := protectSocket(c); err != nil {
+			return err
+		}
+		return Control(network, address, c)
+	}}
 	if current.Load() != nil {
 		d.Resolver = physicalResolver
 	}
