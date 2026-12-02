@@ -61,7 +61,13 @@ func SOCKS5Associate(ctx context.Context, addr, user, password string) (*UDPAsso
 		_ = ctrl.Close()
 		return nil, err
 	}
-	a := &UDPAssociation{ctrl: ctrl, conn: conn}
+	udpConn, ok := rawConn.(*net.UDPConn)
+	if !ok {
+		_ = rawConn.Close()
+		_ = ctrl.Close()
+		return nil, errors.New("the SOCKS5 relay connection is not UDP")
+	}
+	a := &UDPAssociation{ctrl: ctrl, conn: udpConn}
 	go func() {
 		// The association ends when the proxy closes this connection.
 		_, _ = io.Copy(io.Discard, ctrl)
