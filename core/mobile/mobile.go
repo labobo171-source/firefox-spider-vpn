@@ -45,13 +45,8 @@ type SocketProtector interface {
 	Protect(fd int) bool
 }
 
-var socketProtector SocketProtector
-
 // SetSocketProtector installs Android's VpnService.protect callback.
 func SetSocketProtector(p SocketProtector) {
-	mu.Lock()
-	socketProtector = p
-	mu.Unlock()
 	if p == nil {
 		egress.SetSocketProtector(nil)
 		return
