@@ -37,6 +37,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Stop action turns it off.
  */
 class CoreService : VpnService() {
+    // gomobile maps Go int descriptors to Java long.
+    private val socketProtector = object : mobile.SocketProtector {
+        override fun protect(fd: Long): Boolean = this@CoreService.protect(fd.toInt())
+    }
+
     private val main = Handler(Looper.getMainLooper())
 
     /** The country the notification shows; "" for "Connecting…", NO_NETWORK for none. */
@@ -299,7 +304,14 @@ class CoreService : VpnService() {
             applyApps(builder)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
             val tun = builder.establish() ?: return false
+            // Install protection before starting the packet tunnel. Every new
+            // core socket must bypass this VpnService or it can loop into TUN.
+            mobile.Mobile.setSocketProtector(socketProtector)
+            mobile.Mobile.setSocketProtectionRequired(true)
             if (!Tun2Socks.start(config, tun)) {
+                mobile.Mobile.setSocketProtectionRequired(false)
+                mobile.Mobile.setSocketProtector(null)
+                tun.close()
                 Log.e(TAG, "the VPN's tunnel did not start")
                 return false
             }
@@ -640,6 +652,8 @@ class CoreService : VpnService() {
         private fun stopTunnel() {
             Tun2Socks.stop()
             mobile.Mobile.stopTun()
+            mobile.Mobile.setSocketProtectionRequired(false)
+            mobile.Mobile.setSocketProtector(null)
         }
 
         /** Turns the VPN and the proxy off; the core keeps its API. */
