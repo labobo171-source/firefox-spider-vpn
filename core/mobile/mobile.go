@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
+	"github.com/armanlife/arman-vpn-client/core/internal/egress"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
@@ -37,6 +38,31 @@ var (
 	stopErr   error
 	stoppedAt time.Time
 )
+
+// SocketProtector is implemented by the Android VpnService. The descriptor
+// is protected before the core opens an outbound connection.
+type SocketProtector interface {
+	Protect(fd int) bool
+}
+
+var socketProtector SocketProtector
+
+// SetSocketProtector installs Android's VpnService.protect callback.
+func SetSocketProtector(p SocketProtector) {
+	mu.Lock()
+	socketProtector = p
+	mu.Unlock()
+	if p == nil {
+		egress.SetSocketProtector(nil)
+		return
+	}
+	egress.SetSocketProtector(func(fd int) bool { return p.Protect(fd) })
+}
+
+// SetSocketProtectionRequired makes missing/failed protection stop a dial.
+func SetSocketProtectionRequired(required bool) {
+	egress.SetSocketProtectionRequired(required)
+}
 
 // restartPause is how soon after stopping by itself the core may start
 // again: the app asks to start it on every poll, and a start that fails
