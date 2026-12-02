@@ -6,6 +6,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/armanlife/arman-vpn-client/core/internal/egress"
 )
 
 func TestParseSOCKS5UDP(t *testing.T) {
@@ -74,6 +76,16 @@ func TestAssociateRefused(t *testing.T) {
 
 // A relay given as an unspecified address is at the proxy's own.
 func TestAssociateWithAnUnspecifiedRelay(t *testing.T) {
+	protectedSockets := 0
+	egress.SetSocketProtector(func(int) bool {
+		protectedSockets++
+		return true
+	})
+	egress.SetSocketProtectionRequired(true)
+	defer func() {
+		egress.SetSocketProtectionRequired(false)
+		egress.SetSocketProtector(nil)
+	}()
 	relay, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +100,9 @@ func TestAssociateWithAnUnspecifiedRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	if protectedSockets != 2 {
+		t.Fatalf("protected %d sockets, want TCP control and UDP relay sockets", protectedSockets)
+	}
 	if err := a.Send("peer.example:3478", []byte("hi")); err != nil {
 		t.Fatal(err)
 	}

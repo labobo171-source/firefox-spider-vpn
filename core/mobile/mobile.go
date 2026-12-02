@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/config"
+	"github.com/armanlife/arman-vpn-client/core/internal/egress"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstate"
 	"github.com/armanlife/arman-vpn-client/core/internal/securefile"
@@ -37,6 +38,26 @@ var (
 	stopErr   error
 	stoppedAt time.Time
 )
+
+// SocketProtector is implemented by the Android VpnService. The descriptor
+// is protected before the core opens an outbound connection.
+type SocketProtector interface {
+	Protect(fd int) bool
+}
+
+// SetSocketProtector installs Android's VpnService.protect callback.
+func SetSocketProtector(p SocketProtector) {
+	if p == nil {
+		egress.SetSocketProtector(nil)
+		return
+	}
+	egress.SetSocketProtector(func(fd int) bool { return p.Protect(fd) })
+}
+
+// SetSocketProtectionRequired makes missing/failed protection stop a dial.
+func SetSocketProtectionRequired(required bool) {
+	egress.SetSocketProtectionRequired(required)
+}
 
 // restartPause is how soon after stopping by itself the core may start
 // again: the app asks to start it on every poll, and a start that fails
@@ -295,8 +316,9 @@ func TunMTU() int32 {
 // it opens the core's TUN listener, which the proxy's rules for the VPN apply
 // to, and writes the configuration of hev-socks5-tunnel, the C library that
 // turns the VPN's packets into SOCKS5 connections. It returns the file's path;
-// the app runs the library with it (Tun2Socks.kt). The app must exclude itself
-// from the VPN, so the core's own connections do not loop back into it.
+// the app runs the library with it (Tun2Socks.kt). The host app may remain inside
+// the VPN when the core registers SetSocketProtector: core-owned outbound sockets
+// are protected from the TUN, while ordinary app sockets continue through it.
 func TunConfig(mtu int32) (string, error) {
 	if m := TunMTU(); m > 0 {
 		mtu = m

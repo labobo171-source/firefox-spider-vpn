@@ -31,6 +31,48 @@ type tunState struct {
 
 var current atomic.Pointer[tunState]
 
+var socketProtection struct {
+	mu       sync.RWMutex
+	protect  func(int) bool
+	required bool
+}
+
+// SetSocketProtector installs the platform callback used to keep core sockets
+// outside Android's VPN. A nil callback clears it.
+func SetSocketProtector(protect func(int) bool) {
+	socketProtection.mu.Lock()
+	socketProtection.protect = protect
+	socketProtection.mu.Unlock()
+}
+
+// SetSocketProtectionRequired fails closed if no callback is installed or
+// Android refuses to protect an outgoing socket.
+func SetSocketProtectionRequired(required bool) {
+	socketProtection.mu.Lock()
+	socketProtection.required = required
+	socketProtection.mu.Unlock()
+}
+
+func protectSocket(c syscall.RawConn) error {
+	socketProtection.mu.RLock()
+	protect, required := socketProtection.protect, socketProtection.required
+	socketProtection.mu.RUnlock()
+	if protect == nil {
+		if required {
+			return errors.New("Android VPN socket protection is required but unavailable")
+		}
+		return nil
+	}
+	var protected bool
+	if err := c.Control(func(fd uintptr) { protected = protect(int(fd)) }); err != nil {
+		return err
+	}
+	if !protected {
+		return errors.New("Android VpnService.protect rejected an outgoing socket")
+	}
+	return nil
+}
+
 // SetTun binds the core's sockets outside the TUN adapter with this
 // interface index and LUID, from now on.
 func SetTun(index uint32, luid uint64) {
@@ -121,6 +163,9 @@ func Dialer(timeout time.Duration) *net.Dialer {
 	d := ClientDialer(timeout)
 	d.Control = func(network, address string, c syscall.RawConn) error {
 		noteOwn(address)
+		if err := protectSocket(c); err != nil {
+			return err
+		}
 		return Control(network, address, c)
 	}
 	return d
@@ -129,7 +174,12 @@ func Dialer(timeout time.Duration) *net.Dialer {
 // ClientDialer is Dialer for a client's connection (a direct route), which
 // is not noted as this program's own.
 func ClientDialer(timeout time.Duration) *net.Dialer {
-	d := &net.Dialer{Timeout: timeout, Control: Control}
+	d := &net.Dialer{Timeout: timeout, Control: func(network, address string, c syscall.RawConn) error {
+		if err := protectSocket(c); err != nil {
+			return err
+		}
+		return Control(network, address, c)
+	}}
 	if current.Load() != nil {
 		d.Resolver = physicalResolver
 	}
@@ -234,6 +284,9 @@ func ListenUDP(dst netip.Addr) (*net.UDPConn, error) {
 		network = "udp6"
 	}
 	lc := net.ListenConfig{Control: func(network, _ string, c syscall.RawConn) error {
+		if err := protectSocket(c); err != nil {
+			return err
+		}
 		return Control(network, netip.AddrPortFrom(dst, 0).String(), c)
 	}}
 	pc, err := lc.ListenPacket(context.Background(), network, ":0")
@@ -261,6 +314,11 @@ func dialDNS(ctx context.Context, network, _ string) (net.Conn, error) {
 		return nil, errors.New("the network outside the TUN adapter has no DNS servers")
 	}
 	server := servers[int(dnsTurn.Add(1))%len(servers)]
-	d := net.Dialer{Control: Control}
+	d := net.Dialer{Control: func(network, address string, c syscall.RawConn) error {
+		if err := protectSocket(c); err != nil {
+			return err
+		}
+		return Control(network, address, c)
+	}}
 	return d.DialContext(ctx, network, server.String())
 }

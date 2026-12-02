@@ -37,6 +37,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Stop action turns it off.
  */
 class CoreService : VpnService() {
+    // gomobile maps Go int descriptors to Java long.
+    private val socketProtector = object : mobile.SocketProtector {
+        override fun protect(fd: Long): Boolean = this@CoreService.protect(fd.toInt())
+    }
+
     private val main = Handler(Looper.getMainLooper())
 
     /** The country the notification shows; "" for "Connecting…", NO_NETWORK for none. */
@@ -298,14 +303,28 @@ class CoreService : VpnService() {
                 .addRoute("::", 0)
             applyApps(builder)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
-            val tun = builder.establish() ?: return false
+            // Register protection before establishing the VPN interface.
+            // The core is already running, so doing this after establish()
+            // would leave a race in which a new core socket could enter TUN.
+            mobile.Mobile.setSocketProtector(socketProtector)
+            mobile.Mobile.setSocketProtectionRequired(true)
+            val tun = builder.establish() ?: run {
+                mobile.Mobile.setSocketProtectionRequired(false)
+                mobile.Mobile.setSocketProtector(null)
+                return false
+            }
             if (!Tun2Socks.start(config, tun)) {
+                mobile.Mobile.setSocketProtectionRequired(false)
+                mobile.Mobile.setSocketProtector(null)
+                tun.close()
                 Log.e(TAG, "the VPN's tunnel did not start")
                 return false
             }
             tunnelUpAt = System.currentTimeMillis()
             true
         } catch (e: Throwable) { // An Error too: the native library may not load.
+            mobile.Mobile.setSocketProtectionRequired(false)
+            mobile.Mobile.setSocketProtector(null)
             Log.e(TAG, "the VPN did not start", e)
             Toast.makeText(this, e.message ?: e.toString(), Toast.LENGTH_LONG).show()
             false
@@ -640,6 +659,8 @@ class CoreService : VpnService() {
         private fun stopTunnel() {
             Tun2Socks.stop()
             mobile.Mobile.stopTun()
+            mobile.Mobile.setSocketProtectionRequired(false)
+            mobile.Mobile.setSocketProtector(null)
         }
 
         /** Turns the VPN and the proxy off; the core keeps its API. */

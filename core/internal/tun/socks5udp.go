@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/armanlife/arman-vpn-client/core/internal/egress"
 )
 
 // UDP through the proxy: SOCKS5's UDP ASSOCIATE (RFC 1928 7). The association
@@ -32,7 +34,7 @@ type UDPAssociation struct {
 // SOCKS5Associate asks the SOCKS5 proxy at addr, with its login if user is not
 // empty, for a UDP association.
 func SOCKS5Associate(ctx context.Context, addr, user, password string) (*UDPAssociation, error) {
-	var d net.Dialer
+	d := egress.ClientDialer(0)
 	ctrl, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
@@ -54,12 +56,18 @@ func SOCKS5Associate(ctx context.Context, addr, user, password string) (*UDPAsso
 		ip, _ := netip.AddrFromSlice(remote.IP)
 		relay = netip.AddrPortFrom(ip.Unmap(), relay.Port())
 	}
-	conn, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(relay))
+	rawConn, err := d.DialContext(ctx, "udp", relay.String())
 	if err != nil {
 		_ = ctrl.Close()
 		return nil, err
 	}
-	a := &UDPAssociation{ctrl: ctrl, conn: conn}
+	udpConn, ok := rawConn.(*net.UDPConn)
+	if !ok {
+		_ = rawConn.Close()
+		_ = ctrl.Close()
+		return nil, errors.New("the SOCKS5 relay connection is not UDP")
+	}
+	a := &UDPAssociation{ctrl: ctrl, conn: udpConn}
 	go func() {
 		// The association ends when the proxy closes this connection.
 		_, _ = io.Copy(io.Discard, ctrl)
