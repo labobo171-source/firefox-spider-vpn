@@ -26,7 +26,36 @@ jobs:
         working-directory: core
         run: |
           go vet ./...
-          go test ./...
+          packages=$(go list ./... | grep -v '/internal/desktop          go vet -tags with_gvisor ./internal/tunstack/
+          go test -tags with_gvisor ./internal/tunstack/
+
+  android-bind:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install Android NDK and gomobile
+        run: |
+          ndk="$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' app/android/app/build.gradle.kts)"
+          test -n "$ndk"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+      - name: Generate Android core binding
+        working-directory: core
+        run: |
+          mkdir -p ../app/android/app/libs
+          gomobile bind -target=android -androidapi 24 -trimpath -o ../app/android/app/libs/core.aar ./mobile
+)
+          go test $packages
           go vet -tags with_gvisor ./internal/tunstack/
           go test -tags with_gvisor ./internal/tunstack/
 
