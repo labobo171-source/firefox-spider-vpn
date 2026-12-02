@@ -104,6 +104,11 @@ var ErrNoNetwork = errors.New("no network outside the TUN adapter")
 // network than the TUN and the default one (a second LAN, WSL's or a
 // virtual machine's) keeps that route (keepRoute).
 func Control(network, address string, c syscall.RawConn) error {
+	// Protect the descriptor before any routing/binding decision. Android
+	// requires this even when no desktop TUN interface is configured.
+	if err := protectSocket(c); err != nil {
+		return err
+	}
 	st := current.Load()
 	if st == nil {
 		return nil
