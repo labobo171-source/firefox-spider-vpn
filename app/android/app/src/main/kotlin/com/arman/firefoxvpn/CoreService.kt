@@ -303,11 +303,16 @@ class CoreService : VpnService() {
                 .addRoute("::", 0)
             applyApps(builder)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
-            val tun = builder.establish() ?: return false
-            // Install protection before starting the packet tunnel. Every new
-            // core socket must bypass this VpnService or it can loop into TUN.
+            // Register protection before establishing the VPN interface.
+            // The core is already running, so doing this after establish()
+            // would leave a race in which a new core socket could enter TUN.
             mobile.Mobile.setSocketProtector(socketProtector)
             mobile.Mobile.setSocketProtectionRequired(true)
+            val tun = builder.establish() ?: run {
+                mobile.Mobile.setSocketProtectionRequired(false)
+                mobile.Mobile.setSocketProtector(null)
+                return false
+            }
             if (!Tun2Socks.start(config, tun)) {
                 mobile.Mobile.setSocketProtectionRequired(false)
                 mobile.Mobile.setSocketProtector(null)
@@ -318,6 +323,8 @@ class CoreService : VpnService() {
             tunnelUpAt = System.currentTimeMillis()
             true
         } catch (e: Throwable) { // An Error too: the native library may not load.
+            mobile.Mobile.setSocketProtectionRequired(false)
+            mobile.Mobile.setSocketProtector(null)
             Log.e(TAG, "the VPN did not start", e)
             Toast.makeText(this, e.message ?: e.toString(), Toast.LENGTH_LONG).show()
             false
