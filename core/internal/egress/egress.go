@@ -104,11 +104,6 @@ var ErrNoNetwork = errors.New("no network outside the TUN adapter")
 // network than the TUN and the default one (a second LAN, WSL's or a
 // virtual machine's) keeps that route (keepRoute).
 func Control(network, address string, c syscall.RawConn) error {
-	// Protect the descriptor before any routing/binding decision. Android
-	// requires this even when no desktop TUN interface is configured.
-	if err := protectSocket(c); err != nil {
-		return err
-	}
 	st := current.Load()
 	if st == nil {
 		return nil
@@ -168,6 +163,9 @@ func Dialer(timeout time.Duration) *net.Dialer {
 	d := ClientDialer(timeout)
 	d.Control = func(network, address string, c syscall.RawConn) error {
 		noteOwn(address)
+		if err := protectSocket(c); err != nil {
+			return err
+		}
 		return Control(network, address, c)
 	}
 	return d
@@ -281,6 +279,9 @@ func ListenUDP(dst netip.Addr) (*net.UDPConn, error) {
 		network = "udp6"
 	}
 	lc := net.ListenConfig{Control: func(network, _ string, c syscall.RawConn) error {
+		if err := protectSocket(c); err != nil {
+			return err
+		}
 		return Control(network, netip.AddrPortFrom(dst, 0).String(), c)
 	}}
 	pc, err := lc.ListenPacket(context.Background(), network, ":0")
@@ -308,6 +309,11 @@ func dialDNS(ctx context.Context, network, _ string) (net.Conn, error) {
 		return nil, errors.New("the network outside the TUN adapter has no DNS servers")
 	}
 	server := servers[int(dnsTurn.Add(1))%len(servers)]
-	d := net.Dialer{Control: Control}
+	d := net.Dialer{Control: func(network, address string, c syscall.RawConn) error {
+		if err := protectSocket(c); err != nil {
+			return err
+		}
+		return Control(network, address, c)
+	}}
 	return d.DialContext(ctx, network, server.String())
 }
