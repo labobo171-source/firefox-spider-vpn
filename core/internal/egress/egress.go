@@ -31,6 +31,48 @@ type tunState struct {
 
 var current atomic.Pointer[tunState]
 
+var socketProtection struct {
+	mu       sync.RWMutex
+	protect  func(int) bool
+	required bool
+}
+
+// SetSocketProtector installs the platform callback used to keep core sockets
+// outside Android's VPN. A nil callback clears it.
+func SetSocketProtector(protect func(int) bool) {
+	socketProtection.mu.Lock()
+	socketProtection.protect = protect
+	socketProtection.mu.Unlock()
+}
+
+// SetSocketProtectionRequired fails closed if no callback is installed or
+// Android refuses to protect an outgoing socket.
+func SetSocketProtectionRequired(required bool) {
+	socketProtection.mu.Lock()
+	socketProtection.required = required
+	socketProtection.mu.Unlock()
+}
+
+func protectSocket(c syscall.RawConn) error {
+	socketProtection.mu.RLock()
+	protect, required := socketProtection.protect, socketProtection.required
+	socketProtection.mu.RUnlock()
+	if protect == nil {
+		if required {
+			return errors.New("Android VPN socket protection is required but unavailable")
+		}
+		return nil
+	}
+	var protected bool
+	if err := c.Control(func(fd uintptr) { protected = protect(int(fd)) }); err != nil {
+		return err
+	}
+	if !protected {
+		return errors.New("Android VpnService.protect rejected an outgoing socket")
+	}
+	return nil
+}
+
 // SetTun binds the core's sockets outside the TUN adapter with this
 // interface index and LUID, from now on.
 func SetTun(index uint32, luid uint64) {
